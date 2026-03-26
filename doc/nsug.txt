@@ -1,0 +1,272 @@
+*nsug.txt*  Workspace-aware AI suggestions for Neovim
+
+NSUG                                                *nsug*
+
+`nsug` is a Neovim plugin backed by a Rust server for indexing, retrieval,
+and code completion. It renders ghost text suggestions and can use either a
+local adapter or a Cursor-backed adapter.
+
+==============================================================================
+OVERVIEW                                 *nsug-overview*
+
+Core pieces:
+
+- `lua/nsug/` handles editor-side behavior
+- `../nsug-server/` handles indexing, retrieval, prompting, and HTTP endpoints
+- `doc/architecture.md` describes the system layout
+- `doc/fim-completion.md` describes local FIM prompting
+
+==============================================================================
+QUICK START                              *nsug-quickstart*
+
+1. Configure the plugin:
+>
+  require("nsug").setup({
+    server = {
+      host = "127.0.0.1",
+      port = 9123,
+      auto_start = true,
+      mode = "auto",
+    },
+    trigger = {
+      debounce_ms = 150,
+      enabled = true,
+    },
+    ui = {
+      highlight_group = "Comment",
+      accept_key = "<Tab>",
+      accept_word_key = "<C-]>",
+      dismiss_key = "<Esc>",
+    },
+  })
+<
+
+2. Create `~/.config/nsug/config.json` with your LLM and embedding endpoints.
+
+3. Open a project and type in insert mode.
+
+On first use `nsug` downloads the matching `nsug-server` release binary,
+verifies its checksum, stores it under Neovim's data directory, and starts it
+automatically.
+
+==============================================================================
+SETUP                                    *nsug.setup()*
+
+Call `require("nsug").setup(opts)` once during plugin setup.
+
+Supported options:
+
+  server: {
+    host: string = "127.0.0.1"
+    port: number = 9123
+    auto_start: bool = true
+    mode: string = "auto"
+    bin: string|nil = nil
+    cmd: string|table|nil = nil
+    args: table = {}
+    version: string = "0.1.0"
+    install_dir: string|nil = nil
+  }
+
+  trigger: {
+    debounce_ms: number = 150
+    enabled: bool = true
+    filetypes: table = {}
+    max_lines: number = 1000
+  }
+
+  ui: {
+    highlight_group: string = "Comment"
+    accept_key: string = "<Tab>"
+    accept_word_key: string = "<C-]>"
+    dismiss_key: string = "<Esc>"
+  }
+
+  cache: {
+    enabled: bool = true
+    ttl_ms: number = 30000
+  }
+
+  debug: bool = false
+
+Example:
+>
+  require("nsug").setup({
+    server = {
+      port = 9000,
+      mode = "prod",
+    },
+    trigger = { debounce_ms = 100 },
+    debug = true,
+  })
+<
+
+Mode behavior:
+
+  `auto`
+    Use a local dev binary when one is configured or detected, otherwise
+    download the matching release binary.
+
+  `prod`
+    Always use the downloaded release binary.
+
+  `dev`
+    Always use `server.cmd` or `server.bin`.
+
+==============================================================================
+LUA API                                  *nsug-api*
+
+The top-level module exposes these functions:
+
+`require("nsug").setup(opts)`
+  Configure and initialize the plugin.
+
+`require("nsug").start()`
+  Start the nsug server if needed.
+
+`require("nsug").stop()`
+  Detach the client from the daemon and mark the server as not ready.
+
+`require("nsug").restart()`
+  Reset client state and start the server again.
+
+`require("nsug").status()`
+  Return a table with the current plugin and server status.
+
+`require("nsug").install_server()`
+  Download and cache the production server binary without starting completion.
+
+`require("nsug").clear_cache()`
+  Clear the plugin-side completion and indexing caches.
+
+`require("nsug").index_current_file()`
+  Manually queue indexing for the current file.
+
+==============================================================================
+KEYS                                     *nsug-keys*
+
+Default insert-mode keys while a suggestion is visible:
+
+  <Tab>   accept suggestion
+  <C-]>   accept next word
+  <Esc>   dismiss suggestion
+
+All keys are configurable through `opts.ui`.
+
+==============================================================================
+COMMANDS                                 *nsug-commands*
+
+Available user commands:
+
+  :NsugStart
+    Start the local nsug server if it is not already running.
+
+  :NsugInstallServer
+    Download and cache the production server binary immediately.
+
+  :NsugStop
+    Stop the plugin session, cancel pending work, and clear ghost text.
+    The daemon keeps running if it was already started.
+
+  :NsugRestart
+    Reset plugin runtime state and start the server again.
+
+  :NsugStatus
+    Show a compact status report for server readiness, cache state, and the
+    current buffer/workspace.
+
+  :NsugClearCache
+    Clear completion cache entries and the tracked indexed-file cache.
+
+  :NsugIndexCurrentFile
+    Manually request indexing for the current file.
+
+==============================================================================
+SERVER CONFIG                            *nsug-server-config*
+
+The local server reads configuration from:
+
+  ~/.config/nsug/config.json
+
+Useful environment variables:
+
+  LLM_API_URL
+  LLM_MODEL
+  OPENAI_API_KEY
+  PROMPT_FORMAT
+  EMBEDDING_API_URL
+  EMBEDDING_MODEL
+  NSUG_DATA_DIR
+
+Default runtime data goes under:
+
+  ~/.nsug/
+
+==============================================================================
+ARCHITECTURE                             *nsug-architecture*
+
+Completion flow:
+
+  buffer event -> trigger -> client -> POST /complete -> CompletionService
+  -> WorkspaceManager -> HybridRetriever -> adapter -> ghost text
+
+Indexing flow:
+
+  file path -> POST /index -> WorkspaceManager -> TreeSitterIndexer -> storage
+
+Server modules of interest:
+
+  ../nsug-server/src/main.rs
+  ../nsug-server/src/application/workspace_manager.rs
+  ../nsug-server/src/application/completion_service.rs
+  ../nsug-server/src/infrastructure/indexer.rs
+  ../nsug-server/src/infrastructure/retrieval/retriever.rs
+  ../nsug-server/src/infrastructure/prompts/mod.rs
+
+==============================================================================
+TROUBLESHOOTING                          *nsug-troubleshoot*
+
+Server not starting:
+
+  - check port 9123 is free: `lsof -i :9123`
+  - run `:NsugStatus` to inspect the resolved mode, binary path, and last error
+  - use `:NsugInstallServer` to prefetch the production binary
+  - verify `nsug-server` is executable or set `server.bin` in dev mode
+  - run `cargo run` in `../nsug-server/` to inspect logs directly
+
+No suggestions:
+
+  - confirm the health endpoint responds: `curl http://127.0.0.1:9123/health`
+  - ensure `trigger.enabled` is true
+  - ensure the current file is not too large for `trigger.max_lines`
+  - enable `debug = true` in plugin config
+
+Slow suggestions:
+
+  - increase `trigger.debounce_ms`
+  - verify the configured LLM endpoint is healthy
+  - inspect the server logs for retrieval or indexing latency
+
+==============================================================================
+DEVELOPMENT                              *nsug-dev*
+
+Useful commands:
+>
+  cd ../nsug-server
+  cargo check
+  cargo test
+  cargo clippy --all-targets --all-features -- -D warnings
+<
+
+Sync plugin files to the local dev Neovim config:
+>
+  cp lua/nsug/*.lua ~/.config/nvim-dev/lua/nsug/
+<
+
+Launch the dev profile:
+>
+  NVIM_APPNAME=nvim-dev nvim
+<
+
+==============================================================================
+vim:tw=78:ts=8:ft=help:norl:

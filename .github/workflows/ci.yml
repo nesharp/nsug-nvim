@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  lua:
+    name: Lua Plugin Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Neovim
+        run: sudo apt-get update && sudo apt-get install -y neovim
+      - name: Run Lua tests
+        run: >-
+          nvim --headless -u NONE
+          "+lua package.path = package.path .. ';./?.lua;./?/init.lua'; local ok = require('lua.tests.run_tests').run_all_tests(); vim.cmd(ok and 'qa!' or 'cquit 1')"
